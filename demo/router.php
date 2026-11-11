@@ -315,7 +315,7 @@ function handleSignedPing(): void
         if (strpos($msg, '响应验签失败') !== false) {
             $result['hint'] = '平台响应验签失败：请核对「连接配置」中的平台公钥';
         } elseif (strpos($msg, 'HTTP 404') !== false) {
-            $result['hint'] = '网关未放行「商户开放 API」(/unipay) 接口组，需在部署面板开启';
+            $result['hint'] = '网关/反向代理未放行「商户开放 API」(/unipay) 前缀，请在接入层放行后重试';
         }
     } finally {
         $result['requestBody'] = $captured[0];
