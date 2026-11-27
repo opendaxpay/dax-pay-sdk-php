@@ -15,7 +15,7 @@ declare(strict_types=1);
  * - `POST /demo/signed-ping` 签名链路自检：服务端代调 `POST /unipay/ping` 签名探针（「测试连接」第二段，
  *   判定当前配置的商户号/应用/商户私钥是否正确、能否发起真实调用）
  * - `POST /demo/{action}` 调 SDK 发起真实请求，回显「签名后请求体 + 平台原始响应 + 响应验签结果」；
- *   支持全部 15 个开放接口，action 取值见 ACTIONS 表
+ *   支持全部 14 个开放接口，action 取值见 ACTIONS 表
  * - `POST /callback/{pay|refund|transfer|alloc}`（含通用 `/callback`）接收平台异步通知，用平台公钥验签后暂存
  * - `GET /demo/callbacks` 回调记录（页面轮询）；`POST /demo/callbacks/clear` 清空
  *
@@ -58,30 +58,29 @@ const MAX_CALLBACKS = 200;
 // ------------------------------------------------------------------
 
 /**
- * action → SDK 方法映射表（15 个业务接口 + 签名自检探针），新增接口只需在此登记一行
+ * action → SDK 方法映射表（14 个业务接口 + 签名自检探针），新增接口只需在此登记一行
  * 值同时承担两个用途：取值即「SDK 方法名 + 平台接口路径」，调用 `$client->{$method}($param)`
  */
 const ACTIONS = [
     // 支付族
     'pay' => ['method' => 'pay', 'path' => '/unipay/pay'],
-    'close' => ['method' => 'close', 'path' => '/unipay/close'],
-    'query-pay-order' => ['method' => 'queryPayOrder', 'path' => '/unipay/query/pay-order'],
-    'sync-pay-order' => ['method' => 'syncPayOrder', 'path' => '/unipay/sync/order/pay'],
+    'close' => ['method' => 'close', 'path' => '/unipay/pay/close'],
+    'query-pay-order' => ['method' => 'queryPayOrder', 'path' => '/unipay/pay/query'],
+    'sync-pay-order' => ['method' => 'syncPayOrder', 'path' => '/unipay/pay/sync'],
     // 退款族
     'refund' => ['method' => 'refund', 'path' => '/unipay/refund'],
-    'query-refund-order' => ['method' => 'queryRefundOrder', 'path' => '/unipay/query/refund-order'],
-    'sync-refund-order' => ['method' => 'syncRefundOrder', 'path' => '/unipay/sync/order/refund'],
+    'query-refund-order' => ['method' => 'queryRefundOrder', 'path' => '/unipay/refund/query'],
+    'sync-refund-order' => ['method' => 'syncRefundOrder', 'path' => '/unipay/refund/sync'],
     // 转账族
     'transfer' => ['method' => 'transfer', 'path' => '/unipay/transfer'],
-    'query-transfer-order' => ['method' => 'queryTransferOrder', 'path' => '/unipay/query/transfer-order'],
-    'sync-transfer-order' => ['method' => 'syncTransferOrder', 'path' => '/unipay/sync/order/transfer'],
-    // 分账族
+    'query-transfer-order' => ['method' => 'queryTransferOrder', 'path' => '/unipay/transfer/query'],
+    'sync-transfer-order' => ['method' => 'syncTransferOrder', 'path' => '/unipay/transfer/sync'],
+    // 分账族（路径不变）
     'alloc' => ['method' => 'alloc', 'path' => '/unipay/alloc'],
     'query-alloc-order' => ['method' => 'queryAllocOrder', 'path' => '/unipay/query/alloc-order'],
     'sync-alloc-order' => ['method' => 'syncAllocOrder', 'path' => '/unipay/sync/order/alloc'],
-    // 网关族
-    'gateway-pre-pay' => ['method' => 'gatewayPrePay', 'path' => '/unipay/gateway/pre-pay'],
-    'gateway-query' => ['method' => 'gatewayQuery', 'path' => '/unipay/gateway/query'],
+    // 网关族（网关单查询/同步已并入支付查单/同步，出参 tradeType=gateway）
+    'gateway-pre-pay' => ['method' => 'gatewayPrePay', 'path' => '/unipay/pay/pre'],
     // 自检族：探针非 0 码在 handleTrade 转成异常，与其它接口的失败回显路径一致（完整诊断走 /demo/signed-ping）
     'signed-ping' => ['method' => 'signedPing', 'path' => '/unipay/ping'],
 ];

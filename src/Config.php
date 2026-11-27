@@ -20,6 +20,8 @@ class Config
     private string $publicKey;
     /** @var int 请求超时（毫秒） */
     private int $timeout = 30000;
+    /** @var bool 是否回退旧签名口径（只签请求体，不绑定 HTTP 方法与路径）；默认 false = 新口径 */
+    private bool $useLegacySign = false;
 
     public function getServiceUrl(): string
     {
@@ -84,6 +86,23 @@ class Config
     public function setTimeout(int $timeout): self
     {
         $this->timeout = $timeout;
+        return $this;
+    }
+
+    /**
+     * 是否回退旧签名口径（只签请求体，不绑定 HTTP 方法与路径）
+     *
+     * 默认 false = 新口径（HTTP方法大写 + "\n" + 请求路径 + "\n" + 旧待签串）；
+     * 平台过渡期双轨兼容，仅在对接旧版平台时置 true。响应与回调验签始终旧口径，不受本开关影响。
+     */
+    public function getUseLegacySign(): bool
+    {
+        return $this->useLegacySign;
+    }
+
+    public function setUseLegacySign(bool $useLegacySign): self
+    {
+        $this->useLegacySign = $useLegacySign;
         return $this;
     }
 }

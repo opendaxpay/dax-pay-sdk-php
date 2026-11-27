@@ -6,13 +6,34 @@ namespace DaxPay\OpenSdk\Util;
 /**
  * 签名字符串构造 — 严格复刻后端 JsonSignStrUtil
  * 输入 JSON 字符串 → 扁平化 → ASCII 字典序排序 → 排除 sign（大小写不敏感）→ k=v&k=v
+ *
+ * 请求签名新口径：`HTTP方法大写 + "\n" + 请求路径 + "\n" + 旧待签串`。
+ * 传入 $httpMethod 与 $requestPath 时返回新口径；任一为空则退化为旧口径（只签请求体）。
+ * 响应与回调验签仍走旧口径（平台响应签名只覆盖响应体），调用时不要传方法/路径。
  */
 class SignUtil
 {
     /**
      * 构造待签名字符串
+     *
+     * @param string $jsonStr 待签 JSON 字面量（不含 sign）
+     * @param string|null $httpMethod HTTP 方法（自动转大写）
+     * @param string|null $requestPath 接口路径（不含 query 与反向代理前缀）
      */
-    public static function buildSignStr(string $jsonStr): string
+    public static function buildSignStr(string $jsonStr, ?string $httpMethod = null, ?string $requestPath = null): string
+    {
+        $oldSignStr = self::buildLegacySignStr($jsonStr);
+        // 方法与路径任一为空即退化旧口径
+        if ($httpMethod === null || trim($httpMethod) === '' || $requestPath === null || trim($requestPath) === '') {
+            return $oldSignStr;
+        }
+        return strtoupper(trim($httpMethod)) . "\n" . $requestPath . "\n" . $oldSignStr;
+    }
+
+    /**
+     * 构造旧口径待签串（只覆盖请求体），响应/回调验签与过渡期回退使用
+     */
+    public static function buildLegacySignStr(string $jsonStr): string
     {
         // JSON_BIGINT_AS_STRING：超大整数保持字面量，避免 float 精度丢失（对照 Go json.Number / Node 原始字面）
         $root = json_decode($jsonStr, true, 512, \JSON_BIGINT_AS_STRING);

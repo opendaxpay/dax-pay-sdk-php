@@ -8,7 +8,8 @@ use DaxPay\OpenSdk\Util\RsaUtil;
 
 /**
  * DaxPay SDK 客户端 — 对照 sdk-contract.md 第十节
- * 走 JSON 签名路径（reqTime 已序列化为 GMT+8 字面量），与后端验签一致
+ * 走 JSON 签名路径（reqTime 已序列化为 GMT+8 字面量），与后端验签一致；
+ * 请求签名默认绑定 HTTP 方法与路径（新口径），响应/回调验签仍为旧口径。
  *
  * 请求参数统一为**关联数组**（无参数对象），字段名与平台契约一致；
  * 金额字段一律为整数**分**；响应统一返回 DaxResult 关联数组（code/msg/data/sign/resTime/reqId）。
@@ -51,6 +52,9 @@ class Client
     /**
      * 通用执行入口：自动填充公共参数 → JSON 签名 → POST → 验签 → 返回关联数组
      *
+     * 请求签名默认新口径（HTTP方法大写 + "\n" + 请求路径 + "\n" + 旧待签串），
+     * Config::setUseLegacySign(true) 可回退旧口径；响应验签始终旧口径。
+     *
      * 验签策略（对照 Java 版逐字一致）：
      * 1. 响应**带** sign：强制验签，失败抛「响应验签失败」；
      * 2. 响应**不带** sign 且 code == 0：抛「响应缺少签名，无法验证来源」（防伪造成功响应）；
@@ -78,7 +82,11 @@ class Client
         // 走 JSON 签名路径
         $jsonFlags = \JSON_UNESCAPED_UNICODE | \JSON_UNESCAPED_SLASHES;
         $jsonForSign = json_encode($param, $jsonFlags);
-        $signStr = SignUtil::buildSignStr($jsonForSign);
+        // 请求签名新口径：HTTP方法大写 + "\n" + 请求路径 + "\n" + 旧待签串（平台过渡期双轨兼容）；
+        // Config::setUseLegacySign(true) 时回退旧口径（只签请求体）
+        $signStr = $this->config->getUseLegacySign()
+            ? SignUtil::buildSignStr($jsonForSign)
+            : SignUtil::buildSignStr($jsonForSign, 'POST', $path);
         $param['sign'] = RsaUtil::sign($signStr, $this->config->getPrivateKey());
         $body = json_encode($param, $jsonFlags);
 
@@ -155,8 +163,9 @@ class Client
      *  - `source` string 订单来源标识
      *  - `allocation` bool 是否分账订单（分账链路前置条件）
      * @return array<string,mixed> DaxResult；`data` 为下单结果：
-     *  bizOrderNo / orderNo / tradeNo / status（资金态：init|processing|success|fail|close|cancel）/
-     *  payBody（二维码链接或调起参数或跳转 URL）/ payBodyType（code_url|pay_info|redirect_url）
+     *  bizOrderNo / orderNo / tradeNo / status（对外统一枚举 wait|progress|success|fail|close|cancel|timeout）/
+     *  fundStatus（资金态原始编码 init|processing|success|fail|close|cancel）/
+     *  payBody（二维码链接或调起参数或跳转 URL）/ payBodyType（link|jsapi|from|identifier|qr_code|json|stripe_checkout|stripe_intent）
      */
     public function pay(array $param): array
     {
@@ -164,48 +173,58 @@ class Client
     }
 
     /**
-     * 关闭/撤销订单 — POST /unipay/close（响应 data 为 null，凭 code == 0 判断成功）
+     * 关闭/撤销订单 — POST /unipay/pay/close（响应 data 为 null，凭 code == 0 判断成功）
+     *
+     * `useCancel` 缺省 false 且**恒定携带**：平台按「反序列化 → 重新序列化」构造待签串。
+     * 后端已改包装 Boolean（null 时该字段不参与待签串，兼容旧版非包装实现），
+     * SDK 恒定传 false，服务端两代实现均可通过。
      *
      * @param array<string,mixed> $param 关闭参数：
      *  - `orderNo` string 平台支付订单号（tradeNo）或网关订单号，与 bizOrderNo 二选一，优先本字段
      *  - `bizOrderNo` string 商户订单号
-     *  - `useCancel` bool 是否使用撤销方式（部分通道支持，不支持则忽略）
+     *  - `useCancel` bool 是否使用撤销方式（部分通道支持，不支持则忽略），SDK 恒定传 false
      * @return array<string,mixed> DaxResult（data 恒为 null）
      */
     public function close(array $param): array
     {
-        return $this->execute('/unipay/close', $param);
+        $param['useCancel'] = $param['useCancel'] ?? false;
+        return $this->execute('/unipay/pay/close', $param);
     }
 
     /**
-     * 查询支付订单 — POST /unipay/query/pay-order
+     * 查询支付订单 — POST /unipay/pay/query（普通单与网关单共用，出参 tradeType 区分）
      *
-     * @param array<string,mixed> $param 查询参数：
-     *  - `orderNo` string 平台业务单号，与 bizOrderNo 二选一，优先本字段
+     * @param array<string,mixed> $param 查询参数（orderNo / bizOrderNo / outOrderNo 至少传一个）：
+     *  - `orderNo` string 平台单号（资金交易号 tradeNo 优先，兼容平台业务单号 orderNo）
      *  - `bizOrderNo` string 商户订单号
+     *  - `outOrderNo` string 通道系统交易号（可选）
      * @return array<string,mixed> DaxResult；`data` 为支付订单：
-     *  bizOrderNo / orderNo / tradeNo / outOrderNo / title / description / channel / method / limitPay /
-     *  amount / currency / realAmount / refundableBalance / status / refundStatus / provider / payTime / closeTime /
-     *  expiredTime / terminalNo / storeNo / buyerId / attach / errorMsg
+     *  bizOrderNo / orderNo / tradeNo / tradeType（normal|gateway）/ gatewayType / outOrderNo / title /
+     *  description / channel / method / product / limitPay / amount / currency / realAmount /
+     *  refundableBalance / status（对外统一枚举 wait|progress|success|fail|close|cancel|timeout）/
+     *  fundStatus（资金态原始编码 init|processing|success|fail|close|cancel）/ containerStatus /
+     *  refundStatus / provider / createTime / payTime / closeTime / expiredTime / terminalNo / storeNo /
+     *  buyerId / attach / returnUrl / errorMsg
      */
     public function queryPayOrder(array $param): array
     {
-        return $this->execute('/unipay/query/pay-order', $param);
+        return $this->execute('/unipay/pay/query', $param);
     }
 
     /**
-     * 支付订单同步 — POST /unipay/sync/order/pay
+     * 支付订单同步 — POST /unipay/pay/sync
      * 主动向通道拉取支付单最新状态并回写本地（回调丢失的兜底补偿）
      *
      * @param array<string,mixed> $param 同步参数（orderNo / bizOrderNo / outOrderNo 至少传一个）：
-     *  - `orderNo` string 平台业务单号
+     *  - `orderNo` string 平台单号（资金交易号 tradeNo 优先，兼容平台业务单号 orderNo）
      *  - `bizOrderNo` string 商户订单号
      *  - `outOrderNo` string 通道系统交易号
-     * @return array<string,mixed> DaxResult；`data` 含 orderStatus（同步后的订单状态）与 adjust（本次是否订正了本地状态）
+     * @return array<string,mixed> DaxResult；`data` 含 orderNo / tradeNo / bizOrderNo / tradeType /
+     *  orderStatus（对外统一枚举）/ fundStatus（资金态原始编码）/ adjust（本次是否订正了本地状态）
      */
     public function syncPayOrder(array $param): array
     {
-        return $this->execute('/unipay/sync/order/pay', $param);
+        return $this->execute('/unipay/pay/sync', $param);
     }
 
     /**
@@ -225,7 +244,7 @@ class Client
     }
 
     /**
-     * 查询退款订单 — POST /unipay/query/refund-order
+     * 查询退款订单 — POST /unipay/refund/query
      *
      * @param array<string,mixed> $param 查询参数：
      *  - `refundNo` string 平台退款号，与 bizRefundNo 二选一，优先本字段
@@ -236,11 +255,11 @@ class Client
      */
     public function queryRefundOrder(array $param): array
     {
-        return $this->execute('/unipay/query/refund-order', $param);
+        return $this->execute('/unipay/refund/query', $param);
     }
 
     /**
-     * 退款订单同步 — POST /unipay/sync/order/refund
+     * 退款订单同步 — POST /unipay/refund/sync
      *
      * @param array<string,mixed> $param 同步参数：
      *  - `refundNo` string 平台退款号，与 bizRefundNo 二选一，优先本字段
@@ -249,7 +268,7 @@ class Client
      */
     public function syncRefundOrder(array $param): array
     {
-        return $this->execute('/unipay/sync/order/refund', $param);
+        return $this->execute('/unipay/refund/sync', $param);
     }
 
     /**
@@ -278,7 +297,7 @@ class Client
     }
 
     /**
-     * 查询转账订单 — POST /unipay/query/transfer-order（仅查本地单，不调通道）
+     * 查询转账订单 — POST /unipay/transfer/query（仅查本地单，不调通道）
      *
      * @param array<string,mixed> $param 查询参数：
      *  - `transferNo` string 平台转账单号（单独可查）
@@ -290,11 +309,11 @@ class Client
      */
     public function queryTransferOrder(array $param): array
     {
-        return $this->execute('/unipay/query/transfer-order', $param);
+        return $this->execute('/unipay/transfer/query', $param);
     }
 
     /**
-     * 转账订单同步 — POST /unipay/sync/order/transfer（主动拉通道最新状态并回写本地）
+     * 转账订单同步 — POST /unipay/transfer/sync（主动拉通道最新状态并回写本地）
      *
      * @param array<string,mixed> $param 同步参数：
      *  - `transferNo` string 平台转账单号（单独可查）
@@ -304,7 +323,7 @@ class Client
      */
     public function syncTransferOrder(array $param): array
     {
-        return $this->execute('/unipay/sync/order/transfer', $param);
+        return $this->execute('/unipay/transfer/sync', $param);
     }
 
     /**
@@ -360,8 +379,9 @@ class Client
     }
 
     /**
-     * 网关预下单 — POST /unipay/gateway/pre-pay
-     * 产品语义「网关支付」：由平台收银台承接支付项选择与调起，商户侧只需拿到跳转地址
+     * 网关预下单 — POST /unipay/pay/pre
+     * 产品语义「网关支付」：由平台收银台承接支付项选择与调起，商户侧只需拿到跳转地址；
+     * 网关单查询/同步已并入 [Client#queryPayOrder] / [Client#syncPayOrder]（出参 tradeType=gateway）
      *
      * @param array<string,mixed> $param 下单参数：
      *  - `bizOrderNo` string 商户订单号（必填）
@@ -383,27 +403,7 @@ class Client
      */
     public function gatewayPrePay(array $param): array
     {
-        return $this->execute('/unipay/gateway/pre-pay', $param);
-    }
-
-    /**
-     * 网关订单查询 — POST /unipay/gateway/query
-     * 与其它接口不同，本接口的 mchNo / appId 是**参数自身的可选字段**（用于网关侧按应用定位订单），
-     * 留空时由 SDK 注入连接配置中的默认值
-     *
-     * @param array<string,mixed> $param 查询参数：
-     *  - `orderNo` string 平台网关单号
-     *  - `bizOrderNo` string 商户业务单号
-     *  - `appId` string 应用号（留空由 SDK 注入）
-     *  - `mchNo` string 商户号（留空由 SDK 注入）
-     * @return array<string,mixed> DaxResult；`data` 为网关订单：
-     *  orderNo / bizOrderNo / gatewayType / title / description / amount / currency / status /
-     *  expiredTime / payTime / channel / method / product / tradeNo / outOrderNo / fundStatus /
-     *  attach / returnUrl
-     */
-    public function gatewayQuery(array $param): array
-    {
-        return $this->execute('/unipay/gateway/query', $param);
+        return $this->execute('/unipay/pay/pre', $param);
     }
 
     /**
