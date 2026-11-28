@@ -337,9 +337,11 @@ class Client
      *  - `bizOrderNo` string 原支付商户业务订单号
      *  - `title` string 分账标题
      *  - `description` string 分账描述
-     *  - `receivers` array 接收方列表（至少一个，必填）；元素：
+     *  - `receivers` array 接收方列表（与 groupNo 二选一，按明细分账时必填）；元素：
      *      receiverType（MERCHANT_ID / PERSONAL_OPENID / PERSONAL_SUB_OPENID / USER_ID / LOGIN_NAME）/
      *      receiverAccount / receiverName / amount（分）
+     *  - `groupNo` string 分账组编号（与 receivers 二选一，传入后按组成员比例折算金额）
+     *  - `finishMode` string 分账完结模式：auto（默认，发起即完结）/ manual（多次分账，须另行调用完结接口）
      *  - `attach` string 商户扩展参数，回调原样返回
      *  - `notifyUrl` string 异步通知地址
      * @return array<string,mixed> DaxResult；`data` 为 allocNo / bizAllocNo / status / errorMsg
@@ -347,6 +349,25 @@ class Client
     public function alloc(array $param): array
     {
         return $this->execute('/unipay/alloc', $param);
+    }
+
+    /**
+     * 分账完结 — POST /unipay/alloc-finish
+     * 仅多次分账（`finishMode=manual`）未完结的订单可调用，解冻剩余冻结资金给商户本身；
+     * `bizAllocNo` 为幂等键，与分账单**共用同一维度**（已有分账单用过的号不可复用，须传新号）
+     *
+     * @param array<string,mixed> $param 完结参数：
+     *  - `bizAllocNo` string 商户分账单号（幂等键，必填，不可与已有分账单重复）
+     *  - `tradeNo` string 原支付资金交易号，与 bizOrderNo 二选一，优先本字段
+     *  - `bizOrderNo` string 原支付商户业务订单号
+     *  - `description` string 完结描述
+     *  - `attach` string 商户扩展参数，回调原样返回
+     *  - `notifyUrl` string 异步通知地址
+     * @return array<string,mixed> DaxResult；`data` 为 allocNo / bizAllocNo / status / errorMsg
+     */
+    public function finishAllocOrder(array $param): array
+    {
+        return $this->execute('/unipay/alloc-finish', $param);
     }
 
     /**
