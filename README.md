@@ -4,6 +4,8 @@ DaxPay 开放支付平台 PHP SDK，封装支付、退款、转账、分账、�
 
 > **适配 DaxPay Open ≥ 1.0** · **PHP 7.4+** · Apache-2.0 · 零第三方依赖（ext-openssl / ext-json）
 
+> **转账能力为实验性功能**：`transfer` / `queryTransferOrder` / `syncTransferOrder` 的接口契约可能随后续版本调整，暂不建议用于生产接入；SDK 方法暂不删除，正式开放以版本公告为准。
+
 ## 功能
 
 - RSA 双向签名（SHA256withRSA，`openssl_sign`），自动签名请求 / 验签响应与回调
