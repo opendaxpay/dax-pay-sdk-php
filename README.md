@@ -66,6 +66,10 @@ $result = $client->pay([
 // $ok = $client->verifyNotice($rawBody);
 ```
 
+> 付款码自动识别（可选键 `autoBarcode`）：置 `true` 时 `method` 必须留空，由平台按付款码前缀识别为
+> `wechat_barcode` / `alipay_barcode` / `union_barcode`；与具体 `method` / `channelMchNo` 互斥，且需要
+> `authCode`。入参为关联数组，**不设置该键**即完全不进入报文与待签串；也可直接传 `method => 'auto_barcode'`。
+
 > 完整可运行示例见 [`examples/pay.php`](examples/pay.php)。
 
 ## 联调 Demo（推荐入门方式）

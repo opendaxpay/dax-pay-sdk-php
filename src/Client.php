@@ -152,6 +152,9 @@ class Client
      *  - `openId` string 用户 OpenId（微信 jsapi/mini 场景必填）
      *  - `channelAppId` string 通道应用 AppId（微信 wxAppId 等）
      *  - `authCode` string 付款码（被扫支付必填）
+     *  - `autoBarcode` bool 付款码自动识别（可选；true 时 method 留空，由平台按 authCode 前缀识别为
+     *    wechat_barcode / alipay_barcode / union_barcode，与具体 method / channelMchNo 互斥；
+     *    未设置该键时字段不进入报文与待签串；也可直接传 method='auto_barcode'）
      *  - `limitPay` array 限制支付类型（如 ['no_credit']）
      *  - `extraParam` string 支付扩展参数（JSON 字符串，通道特有长尾参数）
      *  - `notifyUrl` string 异步通知地址
